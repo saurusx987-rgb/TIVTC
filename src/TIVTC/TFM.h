@@ -44,6 +44,7 @@
 #include "internal.h"
 #include "profUtil.h"
 #include "PlanarFrame.h"
+#include "TFMPattern.h"
 #define TFM_INCLUDED
 #ifndef TFMPP_INCLUDED
 #include "TFMPP.h"
@@ -152,6 +153,15 @@ private:
   PlanarFrame *cmask;
 
   PClip dclip;
+
+  // telecine pattern preference
+  bool pattern;
+  int patRadius;
+  double patAgree;
+  int patTol;
+  struct PatVote { int key = -1; int vote = PAT_NONE; };
+  std::vector<PatVote> patCache; // one entry per frame
+  int getPatternVote(int i, int frstT, IScriptEnvironment* env);
 
   template<typename pixel_t>
   void buildDiffMapPlane_Planar(const uint8_t *prvp, const uint8_t *nxtp,
@@ -272,7 +282,8 @@ public:
     bool _mChroma, int _cNum, int _cthresh, int _MI, bool _chroma, int _blockx, int _blocky,
     int _y0, int _y1, const char* _d2v, int _ovrDefault, int _flags, double _scthresh, int _micout,
     int _micmatching, const char* _trimIn, bool _usehints, int _metric, bool _batch, bool _ubsco,
-    bool _mmsco, int _opt, PClip _dclip, IScriptEnvironment* env);
+    bool _mmsco, int _opt, PClip _dclip, bool _pattern,
+    int _patRadius, double _patAgree, int _patTol, IScriptEnvironment* env);
   ~TFM();
 
   int __stdcall SetCacheHints(int cachehints, int frame_range) override {

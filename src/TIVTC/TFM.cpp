@@ -496,6 +496,40 @@ d2vCJump:
       }
     }
   }
+  // Telecine pattern preference: if a cadence is evident around this frame and
+  // the match it predicts is still clean, take it over the per-frame choice.
+  if (pattern && mode != 7)
+  {
+    const int first = std::max(n - patRadius, 0);
+    const int last = std::min(n + patRadius, nfrms);
+    std::vector<int> votes;
+    for (int i = first; i <= last; ++i)
+      votes.push_back(i == n ? PAT_NONE : getPatternVote(i, frstT, env));
+    const int phase = findPatternPhase(votes, first, n, patAgree);
+    const int want = phase < 0 ? fmatch : (patternWantsX(n, phase) ? frstT : 1);
+    if (want != fmatch)
+    {
+      const int cand[2] = { fmatch, want };
+      for (int m : cand)
+      {
+        if (mics[m] != -20) continue;
+        createWeaveFrame_dual(tmp, prv, src, nxt, tmp_d, prv_d, src_d, nxt_d, m, tfrm, env, vi, is_dual);
+        checkCombed(is_dual ? tmp_d : tmp, n, vi, m, blockN, xblocks, mics, false, chroma, cthresh);
+      }
+      if (mics[want] <= MI && mics[want] - mics[fmatch] <= patTol)
+      {
+        if (debug)
+        {
+          snprintf(buf, sizeof(buf), "TFM:  frame %d  - pattern override:  %c (%d) to %c (%d)\n", n,
+            MTC(fmatch), mics[fmatch], MTC(want), mics[want]);
+          OutputDebugString(buf);
+        }
+        fmatch = want;
+        createWeaveFrame_dual(dst, prv, src, nxt, dst_d, prv_d, src_d, nxt_d, fmatch, dfrm, env, vi, is_dual);
+        if (PP > 0 && combed != 1 && combed != 5) combed = 0; // 1 and 5 are forced by overrides
+      }
+    }
+  }
   d2vfilm = d2vduplicate(fmatch, combed, n);
   fileOut(fmatch, combed, d2vfilm, n, mics[fmatch], mics);
   if (display) writeDisplay(dst, vi, n, fmatch, combed, false, blockN[fmatch], xblocks,
@@ -549,6 +583,37 @@ d2vCJump:
   lastMatch.field = field;
   lastMatch.combed = combed;
   return dst;
+}
+
+// Which way does frame i clearly lean, c or the alternate field? Depends only on
+// the source frames, so results don't change with the order frames are requested.
+int TFM::getPatternVote(int i, int frstT, IScriptEnvironment* env)
+{
+  const int key = field * 4 + frstT;
+  if (patCache[i].key == key) return patCache[i].vote;
+
+  PClip& clip = dclip ? dclip : child; // analyse the denoised clip if given
+  PVideoFrame prv = clip->GetFrame(std::max(i - 1, 0), env);
+  PVideoFrame src = clip->GetFrame(i, env);
+  PVideoFrame nxt = clip->GetFrame(std::min(i + 1, nfrms), env);
+  PVideoFrame work = env->NewVideoFrame(vi);
+
+  int mics[5] = { -20, -20, -20, -20, -20 };
+  int blockN[5] = { -20, -20, -20, -20, -20 };
+  int xblocks = -20, wfrm = -20;
+  const int cand[2] = { 1, frstT };
+  for (int m : cand)
+  {
+    createWeaveFrame(work, prv, src, nxt, m, wfrm, env, vi);
+    checkCombed(work, i, vi, m, blockN, xblocks, mics, false, chroma, cthresh);
+  }
+
+  int vote = PAT_NONE;
+  if (std::abs(mics[1] - mics[frstT]) >= PAT_MARGIN)
+    vote = mics[1] < mics[frstT] ? PAT_C : PAT_X;
+  patCache[i].key = key;
+  patCache[i].vote = vote;
+  return vote;
 }
 
 void TFM::checkmm_dual(int& cmatch, int m1, int m2,
@@ -2932,7 +2997,8 @@ AVSValue __cdecl Create_TFM(AVSValue args, void* user_data, IScriptEnvironment* 
     args[18].AsInt(16), args[19].AsInt(0), args[20].AsInt(0), args[23].AsString(""), args[24].AsInt(0),
     args[25].AsInt(4), args[26].AsFloat(12.0), args[27].AsInt(0), args[28].AsInt(1), args[29].AsString(""),
     args[30].AsBool(true), args[31].AsInt(0), args[32].AsBool(false), args[33].AsBool(true),
-    args[34].AsBool(true), args[35].AsInt(4), args[36].IsClip() ? args[36].AsClip() : NULL, env);
+    args[34].AsBool(true), args[35].AsInt(4), args[36].IsClip() ? args[36].AsClip() : NULL,
+    args[37].AsBool(false), args[38].AsInt(15), args[39].AsFloat(0.7), args[40].AsInt(30), env);
   if (!args[4].IsInt() || args[4].AsInt() >= 2)
   {
     if (!args[4].IsInt() || args[4].AsInt() > 4)
@@ -2953,14 +3019,15 @@ TFM::TFM(PClip _child, int _order, int _field, int _mode, int _PP, const char* _
   int _slow, bool _mChroma, int _cNum, int _cthresh, int _MI, bool _chroma, int _blockx,
   int _blocky, int _y0, int _y1, const char* _d2v, int _ovrDefault, int _flags, double _scthresh,
   int _micout, int _micmatching, const char* _trimIn, bool _usehints, int _metric, bool _batch,
-  bool _ubsco, bool _mmsco, int _opt, PClip _dclip, IScriptEnvironment* env) : GenericVideoFilter(_child),
+  bool _ubsco, bool _mmsco, int _opt, PClip _dclip,
+  bool _pattern, int _patRadius, double _patAgree, int _patTol, IScriptEnvironment* env) : GenericVideoFilter(_child),
   order(_order), field(_field), mode(_mode), PP(_PP), ovr(_ovr), input(_input), output(_output),
   outputC(_outputC), debug(_debug), display(_display), slow(_slow), mChroma(_mChroma), cNum(_cNum),
   cthresh(_cthresh), MI(_MI), chroma(_chroma), blockx(_blockx), blocky(_blocky), y0(_y0),
   y1(_y1), d2v(_d2v), ovrDefault(_ovrDefault), flags(_flags), scthresh(_scthresh), micout(_micout),
   micmatching(_micmatching), trimIn(_trimIn), usehints(_usehints), metric(_metric),
   batch(_batch), ubsco(_ubsco), mmsco(_mmsco), opt(_opt), cArray(nullptr, &AlignedDeleter), tbuffer(nullptr, &AlignedDeleter),
-  dclip(_dclip)
+  dclip(_dclip), pattern(_pattern), patRadius(_patRadius), patAgree(_patAgree), patTol(_patTol)
 {
 
   map = cmask = NULL;
@@ -3020,6 +3087,13 @@ TFM::TFM(PClip _child, int _order, int _field, int _mode, int _PP, const char* _
     env->ThrowError("TFM:  metric must be set to 0 or 1!");
   if (scthresh < 0.0 || scthresh > 100.0)
     env->ThrowError("TFM:  scthresh must be between 0.0 and 100.0 (inclusive)!");
+  if (patRadius < 5 || patRadius > 100)
+    env->ThrowError("TFM:  patradius must be between 5 and 100!");
+  if (patAgree < 0.5 || patAgree > 1.0)
+    env->ThrowError("TFM:  patagree must be between 0.5 and 1.0!");
+  if (patTol < 0)
+    env->ThrowError("TFM:  pattol must be 0 or greater!");
+  if (pattern) patCache.resize(vi.num_frames);
   if (dclip)
   {
     const VideoInfo& vi1 = dclip->GetVideoInfo();
@@ -3066,7 +3140,7 @@ TFM::TFM(PClip _child, int _order, int _field, int _mode, int _PP, const char* _
   sclast.sc = true;
 
   if (mode == 1 || mode == 2 || mode == 3 || mode == 5 || mode == 6 || mode == 7 ||
-    PP > 0 || micout > 0 || micmatching > 0)
+    PP > 0 || micout > 0 || micmatching > 0 || pattern)
   {
     const int numElements = (((vi.width + xhalf) >> xshift) + 1) * (((vi.height + yhalf) >> yshift) + 1) * 4;
     int* buffer = static_cast<int*>(_aligned_malloc(numElements * sizeof(int), 16));
