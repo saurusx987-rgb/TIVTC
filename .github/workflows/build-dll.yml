@@ -4,13 +4,14 @@ jobs:
   build:
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         arch: [x64, Win32]
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S src -B build -A ${{ matrix.arch }}
-      - run: cmake --build build --config Release
+      - uses: microsoft/setup-msbuild@v2
+      - run: msbuild src/TIVTC/TIVTC.vcxproj /m /p:Configuration=Release /p:Platform=${{ matrix.arch }} /p:PlatformToolset=v145 /p:SolutionDir=${{ github.workspace }}\src\
       - uses: actions/upload-artifact@v4
         with:
           name: TIVTC-${{ matrix.arch }}
-          path: build/**/*.dll
+          path: '**/TIVTC.dll'
