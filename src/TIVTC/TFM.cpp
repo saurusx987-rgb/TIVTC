@@ -498,13 +498,18 @@ d2vCJump:
   }
   // Telecine pattern preference: if a cadence is evident around this frame and
   // the match it predicts is still clean, take it over the per-frame choice.
+  if (pattern) patUsed[n] = PatUsed();
   if (pattern && mode != 7)
   {
-    const int first = std::max(n - patRadius, 0);
-    const int last = std::min(n + patRadius, nfrms);
+    // Look up to patRadius frames each way, but never across a scene change.
+    const int lo = std::max(n - patRadius, 0);
+    const int hi = std::min(n + patRadius, nfrms);
+    int first = n, last = n;
+    while (first > lo && !getPatternVote(first - 1, frstT, env).cutAfter) --first;
+    while (last < hi && !getPatternVote(last, frstT, env).cutAfter) ++last;
     std::vector<int> votes;
     for (int i = first; i <= last; ++i)
-      votes.push_back(i == n ? PAT_NONE : getPatternVote(i, frstT, env));
+      votes.push_back(i == n ? PAT_NONE : getPatternVote(i, frstT, env).vote);
     const int phase = findPatternPhase(votes, first, n, patAgree);
     const int want = phase < 0 ? fmatch : (patternWantsX(n, phase) ? frstT : 1);
     if (want != fmatch)
@@ -524,6 +529,18 @@ d2vCJump:
             MTC(fmatch), mics[fmatch], MTC(want), mics[want]);
           OutputDebugString(buf);
         }
+        // Remember the change, lettered relative to the output file's field.
+        int from = fmatch;
+        if (field != fieldO)
+        {
+          if (from == 0) from = 3;
+          else if (from == 2) from = 4;
+          else if (from == 3) from = 0;
+          else if (from == 4) from = 2;
+        }
+        patUsed[n].from = from;
+        patUsed[n].micFrom = mics[fmatch];
+        patUsed[n].micTo = mics[want];
         fmatch = want;
         createWeaveFrame_dual(dst, prv, src, nxt, dst_d, prv_d, src_d, nxt_d, fmatch, dfrm, env, vi, is_dual);
         if (PP > 0 && combed != 1 && combed != 5) combed = 0; // 1 and 5 are forced by overrides
@@ -587,10 +604,10 @@ d2vCJump:
 
 // Which way does frame i clearly lean, c or the alternate field? Depends only on
 // the source frames, so results don't change with the order frames are requested.
-int TFM::getPatternVote(int i, int frstT, IScriptEnvironment* env)
+const TFM::PatVote& TFM::getPatternVote(int i, int frstT, IScriptEnvironment* env)
 {
   const int key = field * 4 + frstT;
-  if (patCache[i].key == key) return patCache[i].vote;
+  if (patCache[i].key == key) return patCache[i];
 
   PClip& clip = dclip ? dclip : child; // analyse the denoised clip if given
   PVideoFrame prv = clip->GetFrame(std::max(i - 1, 0), env);
@@ -611,9 +628,18 @@ int TFM::getPatternVote(int i, int frstT, IScriptEnvironment* env)
   int vote = PAT_NONE;
   if (std::abs(mics[1] - mics[frstT]) >= PAT_MARGIN)
     vote = mics[1] < mics[frstT] ? PAT_C : PAT_X;
+  // Is there a scene change between frames i and i+1? Uses TFM's own detector
+  // and scthresh. It leaves the i to i+1 difference in sclast.diff; the saved
+  // state is restored so the normal per-frame checks are unaffected.
+  const SCTRACK saved = sclast;
+  sclast.frame = -20;
+  checkSceneChange(prv, src, nxt, i);
+  patCache[i].cutAfter = sclast.diff > diffmaxsc;
+  sclast = saved;
+
   patCache[i].key = key;
   patCache[i].vote = vote;
-  return vote;
+  return patCache[i];
 }
 
 void TFM::checkmm_dual(int& cmatch, int m1, int m2,
@@ -3093,7 +3119,11 @@ TFM::TFM(PClip _child, int _order, int _field, int _mode, int _PP, const char* _
     env->ThrowError("TFM:  patagree must be between 0.5 and 1.0!");
   if (patTol < 0)
     env->ThrowError("TFM:  pattol must be 0 or greater!");
-  if (pattern) patCache.resize(vi.num_frames);
+  if (pattern)
+  {
+    patCache.resize(vi.num_frames);
+    patUsed.resize(vi.num_frames);
+  }
   if (dclip)
   {
     const VideoInfo& vi1 = dclip->GetVideoInfo();
@@ -3964,6 +3994,10 @@ TFM::~TFM()
             }
             strcat(tempBuf, "\n");
             fprintf(f, "%s", tempBuf);
+            // A comment line, so the file still loads with input=.
+            if (patUsed.size() && patUsed[h].from != -1)
+              fprintf(f, "# pattern: frame %d changed from %c (mic %d) to %c (mic %d)\n", h,
+                MTC(patUsed[h].from), patUsed[h].micFrom, MTC(match), patUsed[h].micTo);
           }
         }
         generateOvrHelpOutput(f);
