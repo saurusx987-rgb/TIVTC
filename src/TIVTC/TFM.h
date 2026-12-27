@@ -159,9 +159,11 @@ private:
   int patRadius;
   double patAgree;
   int patTol;
-  struct PatVote { int key = -1; int vote = PAT_NONE; };
+  struct PatVote { int key = -1; int vote = PAT_NONE; bool cutAfter = false; };
   std::vector<PatVote> patCache; // one entry per frame
-  int getPatternVote(int i, int frstT, IScriptEnvironment* env);
+  struct PatUsed { int from = -1; int micFrom = 0; int micTo = 0; }; // from: replaced match
+  std::vector<PatUsed> patUsed; // for the output file
+  const PatVote& getPatternVote(int i, int frstT, IScriptEnvironment* env);
 
   template<typename pixel_t>
   void buildDiffMapPlane_Planar(const uint8_t *prvp, const uint8_t *nxtp,
