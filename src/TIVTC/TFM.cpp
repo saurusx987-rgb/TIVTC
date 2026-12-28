@@ -501,16 +501,9 @@ d2vCJump:
   if (pattern) patUsed[n] = PatUsed();
   if (pattern && mode != 7)
   {
-    // Look up to patRadius frames each way, but never across a scene change.
-    const int lo = std::max(n - patRadius, 0);
-    const int hi = std::min(n + patRadius, nfrms);
-    int first = n, last = n;
-    while (first > lo && !getPatternVote(first - 1, frstT, env).cutAfter) --first;
-    while (last < hi && !getPatternVote(last, frstT, env).cutAfter) ++last;
-    std::vector<int> votes;
-    for (int i = first; i <= last; ++i)
-      votes.push_back(i == n ? PAT_NONE : getPatternVote(i, frstT, env).vote);
-    const int phase = findPatternPhase(votes, first, n, patAgree);
+    bool borrowed = false;
+    auto look = [&](int i) -> const PatVote& { return getPatternVote(i, frstT, env); };
+    const int phase = choosePatternPhase(look, n, nfrms, patRadius, patAgree, borrowed);
     const int want = phase < 0 ? fmatch : (patternWantsX(n, phase) ? frstT : 1);
     if (want != fmatch)
     {
@@ -539,6 +532,7 @@ d2vCJump:
           else if (from == 4) from = 2;
         }
         patUsed[n].from = from;
+        patUsed[n].borrowed = borrowed;
         patUsed[n].micFrom = mics[fmatch];
         patUsed[n].micTo = mics[want];
         fmatch = want;
@@ -3996,7 +3990,8 @@ TFM::~TFM()
             fprintf(f, "%s", tempBuf);
             // A comment line, so the file still loads with input=.
             if (patUsed.size() && patUsed[h].from != -1)
-              fprintf(f, "# pattern: frame %d changed from %c (mic %d) to %c (mic %d)\n", h,
+              fprintf(f, "# pattern%s: frame %d changed from %c (mic %d) to %c (mic %d)\n",
+                patUsed[h].borrowed ? " (borrowed)" : "", h,
                 MTC(patUsed[h].from), patUsed[h].micFrom, MTC(match), patUsed[h].micTo);
           }
         }
