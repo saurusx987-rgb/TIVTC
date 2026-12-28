@@ -1,5 +1,43 @@
 # TIVTC and TDeInt
 
+## This fork: telecine pattern preference for TFM
+
+TFM normally picks a field match one frame at a time. In low-motion scenes,
+gate weave can make a wrong match score slightly better than the right one.
+With `pattern=true`, TFM looks for a 3:2 cycle in the surrounding frames and
+prefers the match that cycle predicts. It is off by default.
+
+    TFM(pattern=true, patradius=20)
+
+| Parameter | Default | Range | Meaning |
+|---|---|---|---|
+| pattern | false | true/false | Enables the pattern preference |
+| patradius | 15 | 5 to 100 | Frames examined on each side |
+| patagree | 0.7 | 0.5 to 1.0 | Share of clear frames that must fit the cycle |
+| pattol | 30 | 0 or more | Extra mic allowed for the pattern's match |
+
+### How it works
+- A neighbor counts as clear evidence when its c mic and alternate (p or n)
+  mic differ by 15 or more.
+- The window stops at scene changes (`scthresh`).
+- If the scene has fewer than 6 clear frames, evidence is borrowed from up to
+  60 frames away, across scene changes. The two sides must not disagree.
+- The pattern's match must be no higher than `MI` and within `pattol`.
+
+### Output file
+Changed frames are followed by a comment line, so `input=` still works:
+
+    # pattern: frame N changed from X (mic a) to Y (mic b)
+
+`# pattern (borrowed):` means the evidence came from across scenes.
+These are worth checking by eye.
+
+### Limitations
+- Detects only c,c,c,p,p or c,c,c,n,n cycles (depending on field and order),
+  not patterns such as nnncc or pppnn, and never predicts b or u.
+- Not applied in mode 7, or to frames whose match is set by `ovr`, `input`
+  or D2V flags.
+
 Current versions:
 
 - TIVTC: v1.0.32 (20260816)
