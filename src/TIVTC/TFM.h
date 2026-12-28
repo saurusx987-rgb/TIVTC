@@ -161,7 +161,7 @@ private:
   int patTol;
   struct PatVote { int key = -1; int vote = PAT_NONE; bool cutAfter = false; };
   std::vector<PatVote> patCache; // one entry per frame
-  struct PatUsed { int from = -1; int micFrom = 0; int micTo = 0; }; // from: replaced match
+  struct PatUsed { int from = -1; int micFrom = 0; int micTo = 0; bool borrowed = false; }; // from: replaced match
   std::vector<PatUsed> patUsed; // for the output file
   const PatVote& getPatternVote(int i, int frstT, IScriptEnvironment* env);
 
